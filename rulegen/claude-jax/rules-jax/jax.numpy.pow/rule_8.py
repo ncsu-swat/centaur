@@ -1,0 +1,46 @@
+import numpy as np
+import torch 
+import tensorflow as tf
+import jax
+import jax.numpy as jnp
+
+from utils.defaults import MAX_N_DIM, MAX_SZ_DIM, MAX_SZ_NUM, list_of_available_dtypes, list_of_string_values_jax, np_dtype
+from z3 import *
+
+# if the exponent has an unsigned or signed integer dtype, the base's last dimension must be non-zero (Rule 8)
+
+rule_8 = lambda s, v, n=False: (
+    s.add(Not(If(And(1 <= v["arg2_dtype"], v["arg2_dtype"] <= 5), Or(v["arg1_ndim"] == 0, Select(v["arg1_shape"], v["arg1_ndim"] - 1) > 0), True)) if n else
+          If(And(1 <= v["arg2_dtype"], v["arg2_dtype"] <= 5), Or(v["arg1_ndim"] == 0, Select(v["arg1_shape"], v["arg1_ndim"] - 1) > 0), True))
+)
+
+def rule_8_func(arg1, arg2, solver=None, neg=False):
+    arg1 = next(iter(arg1.values()))
+    arg2 = next(iter(arg2.values()))
+
+    # Invariant learning phase
+    if not solver:
+        if not isinstance(arg1, np.ndarray):
+            return False
+        if not isinstance(arg2, np.ndarray):
+            return False
+
+        # Variable declarations
+        solver = Solver()
+        arg1_ndim = Int('arg1_ndim')
+        arg1_shape = Array('arg1_shape', IntSort(), IntSort())
+        arg2_dtype = Int('arg2_dtype')
+
+        # Value assignments
+        solver.add(arg1_ndim == arg1.ndim)
+        for i in range(arg1.ndim):
+            arg1_shape = Store(arg1_shape, i, arg1.shape[i])
+        solver.add(arg2_dtype == list_of_available_dtypes.index(arg2.dtype))
+
+        # Constraints for rule 8
+        rule_8(solver, {'arg1_shape': arg1_shape, 'arg1_ndim': arg1_ndim, 'arg2_dtype': arg2_dtype})
+        return solver.check() == sat
+
+    # Fuzz input generation phase
+    else:
+        rule_8(solver, {'arg1_shape': arg1['shape'], 'arg1_ndim': arg1['ndim'], 'arg2_dtype': arg2['dtype']}, neg)

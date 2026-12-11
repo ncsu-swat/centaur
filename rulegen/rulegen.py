@@ -85,7 +85,10 @@ def log_response(label, prompt, response, dir_path, num_failures=0, token_usage=
         input_tokens = usage.get("input_tokens", "n/a")
         output_tokens = usage.get("output_tokens", "n/a")
         total_tokens = usage.get("total_tokens", "n/a")
-        log_file.write(f"Token usage: input={input_tokens}, output={output_tokens}, total={total_tokens}\n")
+        cache = ""
+        if "cache_read_tokens" in usage or "cache_write_tokens" in usage:
+            cache = f", cache_read={usage.get('cache_read_tokens', 0)}, cache_write={usage.get('cache_write_tokens', 0)}"
+        log_file.write(f"Token usage: input={input_tokens}, output={output_tokens}, total={total_tokens}{cache}\n")
         log_file.write(f"** {label.upper()} **")
         if num_failures:
             log_file.write(f" (num_failures: {num_failures})\n\n")
@@ -383,7 +386,14 @@ def main():
         lib_apis = [api for api in api_list if api.startswith("tf.")]
     else:
         lib_apis = [api for api in api_list if api.startswith("jax.")]
-    
+
+    # Optional subset (e.g. a pilot): RULEGEN_APIS=<file with one base API per line>
+    if os.getenv("RULEGEN_APIS"):
+        with open(os.getenv("RULEGEN_APIS")) as f:
+            wanted = {line.strip() for line in f if line.strip()}
+        lib_apis = [api for api in lib_apis if api in wanted]
+        print(f"[rulegen] RULEGEN_APIS: {len(lib_apis)} of {len(wanted)} requested APIs found")
+
     for api in lib_apis:
         generate_rules(api, lib, llm=llm)
 

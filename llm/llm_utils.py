@@ -172,6 +172,11 @@ class BedrockChatWrapper:
         cfg = Config(retries={"max_attempts": 10, "mode": "adaptive"})
         self.client = boto3.client("bedrock-runtime", region_name=region, config=cfg)
         self._messages = []
+        # Prompt caching: rulegen resends the whole conversation on every retry, so
+        # cache the history prefix. Claude supports Converse cachePoint blocks; other
+        # models may reject them, so it is on for Anthropic ids unless BEDROCK_CACHE=0.
+        cache = os.getenv("BEDROCK_CACHE")
+        self.cache = cache == "1" if cache is not None else "anthropic" in self.model
 
     def send_message(self, prompt):
         import time
@@ -184,7 +189,7 @@ class BedrockChatWrapper:
             try:
                 resp = self.client.converse(
                     modelId=self.model,
-                    messages=self._messages,
+                    messages=self._with_cache_points(),
                     inferenceConfig={"maxTokens": self.max_tokens},
                 )
                 break
@@ -210,7 +215,19 @@ class BedrockChatWrapper:
             usage["output_tokens"] = u["outputTokens"]
         if u.get("totalTokens") is not None:
             usage["total_tokens"] = u["totalTokens"]
+        if self.cache:
+            usage["cache_read_tokens"] = u.get("cacheReadInputTokens", 0)
+            usage["cache_write_tokens"] = u.get("cacheWriteInputTokens", 0)
         return Response(text=text, usage=usage)
+
+    def _with_cache_points(self):
+        """History with cache points after the last two user turns: the earlier one
+        reads the prefix cached on the previous call, the newer one extends it."""
+        if not self.cache:
+            return self._messages
+        user_turns = [i for i, m in enumerate(self._messages) if m["role"] == "user"][-2:]
+        return [{"role": m["role"], "content": m["content"] + [{"cachePoint": {"type": "default"}}]}
+                if i in user_turns else m for i, m in enumerate(self._messages)]
 
 def extract_code_from_response(response, llm="gemini"):
     # Use regular expression to find the code block within the markdown
